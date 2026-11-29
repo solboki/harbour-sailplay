@@ -34,6 +34,16 @@ def audio_compat_build(path='/home/defaultuser/.config/sailplay/projection.ini')
         return AUDIO_COMPAT_BUILD
 
 
+def audio_codec_override(path='/home/defaultuser/.config/sailplay/projection.ini'):
+    """EXPERIMENT: `[CarPlay] audioCodec=pcm` sends main audio as PCM, not AAC-LC."""
+    settings = configparser.ConfigParser()
+    try:
+        settings.read(path)
+        return settings.get('CarPlay', 'audioCodec', fallback='').strip().lower()
+    except (OSError, configparser.Error):
+        return ''
+
+
 class AudioEncoder:
     def __init__(self,shared,stream_id):
         key=crypto.hkdf_sha512(shared,('DataStream-Salt'+str(stream_id)).encode(),b'DataStream-Output-Encryption-Key',32)
@@ -58,6 +68,9 @@ class AudioSender:
         supported=any(int(f.get('type',0))==100 and f.get('audioType')=='media' and int(f.get('audioOutputFormats',0))&32768
                       for f in info.get('audioFormats',[]))
         if not supported and not self.aac:raise ValueError('HU does not advertise PCM 48000 stereo on main audio')
+        if self.aac and supported and audio_codec_override()=='pcm':
+            self.aac=False
+            print('Audio codec override: PCM main audio instead of AAC-LC',flush=True)
         tcp=client.sock.sock
         self.sock=socket.socket(tcp.family,socket.SOCK_DGRAM)
         self.control=None
