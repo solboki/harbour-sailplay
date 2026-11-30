@@ -44,6 +44,29 @@ def audio_codec_override(path='/home/defaultuser/.config/sailplay/projection.ini
         return ''
 
 
+def audio_time_sync_enabled(path='/home/defaultuser/.config/sailplay/projection.ini'):
+    """EXPERIMENT: `[CarPlay] audioTimeSync=true` sends RTCP time-sync packets."""
+    settings = configparser.ConfigParser()
+    try:
+        settings.read(path)
+        return settings.getboolean('CarPlay', 'audioTimeSync', fallback=False)
+    except (OSError, ValueError, configparser.Error):
+        return False
+
+
+def time_sync_packet(rtp_next, latency_samples, now_ns, first=False):
+    """RTCP time sync (type 212): the sample `rtp_next - latency` plays now.
+
+    The NTP field uses the clock of the timing responder (monotonic), which
+    the receiver already follows through its timing requests.
+    """
+    seconds, fraction = divmod(now_ns, 1000000000)
+    return struct.pack('>BBHIIII', 0x90 if first else 0x80, 0xd4, 7,
+                       (rtp_next - latency_samples) & 0xffffffff,
+                       seconds & 0xffffffff, (fraction << 32) // 1000000000,
+                       rtp_next & 0xffffffff)
+
+
 ROUTE_RECOVERY = '/home/defaultuser/.config/sailplay/audio-route-recovery.json'
 RESTORE_ROUTING = ['su', 'defaultuser', '-s', '/bin/sh', '-c',
                    'exec env XDG_RUNTIME_DIR=/run/user/100000 python3 /opt/sailplay/scripts/pulse-capture.py --restore-routing']
@@ -125,8 +148,29 @@ class AudioSender:
             peer[0], response['dataPort'], response.get('controlPort'), self.control.getsockname()[1],
             self.stream_id, response.get('streamConnectionID')), flush=True)
         if self.process is None:self.prepare()
+        self.sync_target=None;self.sync_count=0;self.sync_last=0
+        if audio_time_sync_enabled() and response.get('controlPort'):
+            self.sync_target=(peer[0],int(response['controlPort']))
+            print('Audio time sync enabled target={}:{} latencySamples={}'.format(
+                self.sync_target[0],self.sync_target[1],48000 if self.aac else 4800),flush=True)
         self.thread=threading.Thread(target=self.run_aac if self.aac else self.run,daemon=True);self.thread.start()
         print('Audio RTP sender started: {} 48000Hz stereo encrypted spf={}'.format('AAC-LC' if self.aac else 'PCM',1024 if self.aac else 352),flush=True)
+    def send_time_sync(self):
+        """Called with send_lock held, before the RTP packet it describes."""
+        target=getattr(self,'sync_target',None)
+        if target is None:return
+        now=time.monotonic()
+        if self.sync_count and now-self.sync_last<1:return
+        try:
+            self.control.sendto(time_sync_packet(self.encoder.timestamp,48000 if self.aac else 4800,
+                                                 time.monotonic_ns(),first=not self.sync_count),target)
+        except OSError as error:
+            if not self.sync_count:print('Audio time sync send failed: {}'.format(type(error).__name__),flush=True)
+            self.sync_target=None
+            return
+        self.sync_last=now;self.sync_count+=1
+        if self.sync_count in (1,10) or self.sync_count%60==0:
+            print('Audio time sync packets={} rtp={}'.format(self.sync_count,self.encoder.timestamp),flush=True)
     def reopen(self,client,peer):
         """Replace the receiver's audio stream, keeping the capture running.
 
@@ -164,6 +208,8 @@ class AudioSender:
                 sock.close()
                 raise
             self.stream_id=stream_id;self.encoder=AudioEncoder(self.shared,stream_id);self.sock=sock
+            if getattr(self,'sync_target',None) and response.get('controlPort'):
+                self.sync_target=(self.sync_target[0],int(response['controlPort']));self.sync_count=0
             self.torn_down=False
             old.close()
             print('Audio reopen complete dataPort={} streamConnectionID={}'.format(response['dataPort'],stream_id),flush=True)
@@ -232,7 +278,9 @@ class AudioSender:
                     if deadline<now-.1:deadline=now;resets+=1
                     if self.stop.wait(max(0,deadline-now)):break
                     with self.send_lock:
-                        if not self.torn_down:self.sock.send(self.encoder.packet(chunk))
+                        if not self.torn_down:
+                            self.send_time_sync()
+                            self.sock.send(self.encoder.packet(chunk))
                     sent=time.monotonic()
                     if last_send is not None:send_gap=max(send_gap,sent-last_send)
                     last_send=sent;deadline+=352/48000;count+=1
@@ -253,7 +301,9 @@ class AudioSender:
                 if deadline<now-.1:deadline=now
                 if self.stop.wait(max(0,deadline-now)):break
                 with self.send_lock:
-                    if not self.torn_down:self.sock.send(self.encoder.encoded_packet(frame))
+                    if not self.torn_down:
+                        self.send_time_sync()
+                        self.sock.send(self.encoder.encoded_packet(frame))
                 sent=time.monotonic()
                 if previous is not None:gap=max(gap,sent-previous)
                 previous=sent;deadline+=1024/48000;count+=1
