@@ -12,6 +12,7 @@ import threading
 import time
 
 from carplay_proto.aac import trim_pcm_backlog
+from carplay_proto.audio import restore_phone_audio
 from .protobuf import Message, field
 
 
@@ -315,6 +316,7 @@ class AudioProducer:
                                 except ProcessLookupError:
                                     pass
                                 process.wait(timeout=3)
+                            restore_phone_audio()
                         finally:
                             try:
                                 process.stdout.close()
