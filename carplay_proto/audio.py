@@ -44,6 +44,31 @@ def audio_codec_override(path='/home/defaultuser/.config/sailplay/projection.ini
         return ''
 
 
+ROUTE_RECOVERY = '/home/defaultuser/.config/sailplay/audio-route-recovery.json'
+RESTORE_ROUTING = ['su', 'defaultuser', '-s', '/bin/sh', '-c',
+                   'exec env XDG_RUNTIME_DIR=/run/user/100000 python3 /opt/sailplay/scripts/pulse-capture.py --restore-routing']
+
+
+def restore_phone_audio(path=ROUTE_RECOVERY, run=subprocess.run, timeout=30):
+    """Unmute the phone when the capture helper died before cleaning up.
+
+    `su` kills the helper two seconds after SIGTERM, which can be sooner than
+    its cleanup takes: the phone's own outputs then stay muted and the private
+    sink stays loaded until the next projection. The helper leaves its
+    recovery record behind in that case; replay it now.
+    """
+    if not os.path.exists(path):
+        return False
+    try:
+        status = run(RESTORE_ROUTING, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, timeout=timeout).returncode
+    except (OSError, subprocess.SubprocessError) as error:
+        print('Phone audio restoration after capture failed: {}'.format(type(error).__name__), flush=True)
+        return False
+    print('Phone audio restored after an interrupted capture cleanup status={}'.format(status), flush=True)
+    return status == 0
+
+
 class AudioEncoder:
     def __init__(self,shared,stream_id):
         key=crypto.hkdf_sha512(shared,('DataStream-Salt'+str(stream_id)).encode(),b'DataStream-Output-Encryption-Key',32)
@@ -253,6 +278,7 @@ class AudioSender:
             except subprocess.TimeoutExpired:
                 os.killpg(self.process.pid,signal.SIGKILL);self.process.wait()
             if self.log is None:self.process.stderr.close()
+            restore_phone_audio()
         with self.send_lock:
             self.torn_down=True
             self.sock.close()
