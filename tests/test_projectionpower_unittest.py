@@ -67,6 +67,8 @@ class BoundedPowerTests(unittest.TestCase):
         api.req_cpu_keepalive_start.assert_called()
         api.req_cpu_keepalive_stop.assert_called_once_with(power.token, timeout=2)
         module.SystemBus.return_value.close.assert_called_once()
+        # The lease connection must not be dispatched by the main thread.
+        module.SystemBus.assert_called_once_with(private=True, mainloop=module.mainloop.NULL_MAIN_LOOP)
         api.req_display_state_on.assert_not_called()
         api.req_tklock_mode_change.assert_not_called()
 
