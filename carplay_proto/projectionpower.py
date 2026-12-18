@@ -41,7 +41,12 @@ class ProjectionPower:
         last_state = None
         next_report = 0
         try:
-            bus = dbus.SystemBus(private=True)
+            # Keep this connection away from the process's main loop: bound to
+            # the default GLib context it would be dispatched by the main
+            # thread while this thread calls and closes it, and libdbus
+            # connections are not safe to share that way.
+            from dbus import mainloop
+            bus = dbus.SystemBus(private=True, mainloop=mainloop.NULL_MAIN_LOOP)
             interface = dbus.Interface(bus.get_object('com.nokia.mce', '/com/nokia/mce/request'),
                                        'com.nokia.mce.request')
             lease = CpuLease(interface, self.token)
