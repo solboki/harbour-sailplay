@@ -1062,6 +1062,12 @@ def main():
                             dbus_interface='org.freedesktop.DBus', bus_name='org.freedesktop.DBus',
                             path='/org/freedesktop/DBus', arg0='org.bluez')
     logging.info('phone profile registered; waiting for RFCOMM connection')
+    # A stalled main loop misses the Bluetooth disconnection, so the worker
+    # thread would keep retrying the Wi-Fi handover for a car that has left.
+    from carplay_proto.loopwatch import LoopWatchdog
+    watchdog = LoopWatchdog(busy=media_active)
+    GLib.timeout_add_seconds(5, watchdog.beat)
+    watchdog.start()
     if args.seconds:
         GLib.timeout_add_seconds(args.seconds, lambda: (loop.quit(), False)[1])
     try:
