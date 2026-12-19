@@ -225,7 +225,14 @@ class AudioSender:
         self.shared=shared;self.send_lock=threading.Lock()
     def description(self):
         kind = 102 if self.aac else 100
-        latency = audio_latency_ms(self.receiver_info, kind, 'media', default_ms=1000 if self.aac else 200)
+        declared = audio_latency_ms(self.receiver_info, kind, 'media', default_ms=1000 if self.aac else 200)
+        # TRIAL (Fiat Scudo, 0.2.1-2): the head unit answered 400 to the audio
+        # SETUP since audioLatencyMs follows /info.audioLatencies. Send the
+        # value used up to 0.2.0 and log what the head unit declares.
+        latency = 1000 if self.aac else 100
+        info = self.receiver_info if isinstance(self.receiver_info, dict) else {}
+        print('Audio latency trial sent={} declaredChoice={} audioLatencies={}'.format(
+            latency, declared, info.get('audioLatencies')), flush=True)
         return {'type':kind,'streamConnectionID':self.stream_id,'audioFormat':self.audio_format,'audioType':'media',
                 'audioLatencyMs':latency,'ct':4 if self.aac else 1,'sr':self.sample_rate,'ch':2,'input':False,'controlPort':self.control.getsockname()[1],
                 'spf':1024 if self.aac else 352}
