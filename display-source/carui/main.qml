@@ -424,15 +424,9 @@ Window {
                 property real sampledRate: 1
                 property string trackKey: player ? [player.currentService || "", carController.playerTrackId(player.metaData.trackId),
                     player.metaData.url || "", player.metaData.title || ""].join("|") : ""
-                onTrackKeyChanged: {
-                    seekTrackKey = ""
-                    sampledAt = 0
-                    sampledPosition = 0
-                    positionSeconds = 0
-                    refresh()
-                }
+                onTrackKeyChanged: { sampledAt = 0; positionSeconds = 0; refresh() }
                 property var seekTrackId
-                property string seekTrackKey
+                property string seekService
                 function timeText(seconds) {
                     var n = Math.max(0, Math.floor(seconds))
                     var minutes = Math.floor(n / 60)
@@ -596,13 +590,10 @@ Window {
                         if (!musicProgress.player) return
                         if (pressed) {
                             musicProgress.seekTrackId = musicProgress.player.metaData.trackId
-                            musicProgress.seekTrackKey = musicProgress.trackKey
-                        } else if (enabled && musicProgress.seekTrackKey && musicProgress.seekTrackKey === musicProgress.trackKey) {
-                            carController.seekPlayer(musicProgress.player.currentService, musicProgress.seekTrackId, value)
+                            musicProgress.seekService = musicProgress.player.currentService
+                        } else if (enabled && musicProgress.seekService === musicProgress.player.currentService) {
+                            carController.seekPlayer(musicProgress.seekService, musicProgress.seekTrackId, value)
                             musicProgress.applyPosition(value)
-                        } else {
-                            musicProgress.advance()
-                            musicProgress.refresh()
                         }
                     }
                 }
