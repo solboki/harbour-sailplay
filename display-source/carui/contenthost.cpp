@@ -52,6 +52,8 @@ SailplayContentHost::SailplayContentHost(QObject *parent) : QObject(parent), m_s
                 return;
             }
             if (!m_pageRequest) {
+                // An action may have changed the pinned folder, such as a queue.
+                m_sideWanted = !m_sideId.isEmpty();
                 refresh();
                 // With a side panel the choice is shown in place: stay on the page.
                 if (!activated.isEmpty() && m_sideId.isEmpty()) emit itemActivated(activated);
@@ -206,6 +208,7 @@ void SailplayContentHost::receiveState()
             m_sideId = side;
             m_side.clear();
         }
+        if (contentChanged) m_sideWanted = !m_sideId.isEmpty();
         // A pending action remains pending across its own state publication.
         // While inactive, defer content requests until setActive(true).
         if (contentChanged) {
@@ -421,24 +424,21 @@ void SailplayContentHost::moreSide()
 
 // A tabbed page lists folders only. Its folders become a tab bar and the host
 // shows the selected folder beneath it, without adding to the browsing history.
-bool SailplayContentHost::enterTabs(const QVariantMap &page, const QVariantList &items,
-                                    const QVariantMap &presentation, const QString &preferred)
+bool SailplayContentHost::enterTabs(const QVariantMap &page, const QVariantList &items, const QVariantMap &presentation)
 {
     if (!presentation.value(QStringLiteral("tabs")).toBool() || !m_location.tabs.isEmpty()
         || !m_location.query.isEmpty() || page.value("hasMore").toBool() || items.isEmpty() || items.size() > 12)
         return false;
-    QString selected;
+    QString first;
     for (const QVariant &entry : items) {
         const QVariantMap item = entry.toMap();
         if (item.value("kind") != QStringLiteral("folder")) return false;
-        if (!item.value("enabled").toBool()) continue;
-        const QString id = item.value("id").toString();
-        if (selected.isEmpty() || id == preferred) selected = id;
+        if (first.isEmpty() && item.value("enabled").toBool()) first = item.value("id").toString();
     }
-    if (selected.isEmpty()) return false;
+    if (first.isEmpty()) return false;
     m_location.tabs = items;
     m_location.tabsOwner = page.value("id").toString();
-    m_location.id = selected;
+    m_location.id = first;
     m_page.clear();
     m_items.clear();
     requestPage();
@@ -449,7 +449,6 @@ void SailplayContentHost::refresh()
 {
     clearRequest();
     m_refreshWanted = false;
-    m_sideWanted = !m_sideId.isEmpty();
     if (m_location.tabsOwner == QStringLiteral("root") && m_location.query.isEmpty() && !m_root.isEmpty()) {
         // The root's folders may have changed: rebuild its tab bar, keeping the selected tab when it remains.
         const QString selected = m_location.id;
@@ -458,7 +457,17 @@ void SailplayContentHost::refresh()
         m_location.master = master;
         const QVariantList items = withoutSide(m_root,
             SailplayContent::presentedItems(m_root.value("items").toList(), m_rootPresentation));
-        if (enterTabs(m_root, items, m_rootPresentation, selected)) return;
+        if (enterTabs(m_root, items, m_rootPresentation)) {
+            for (const QVariant &entry : m_location.tabs) {
+                const QVariantMap item = entry.toMap();
+                if (item.value("id").toString() == selected && item.value("enabled").toBool()
+                    && m_location.id != selected) {
+                    m_location.id = selected;
+                    requestPage();
+                }
+            }
+            return;
+        }
     }
     if (m_location.id == QStringLiteral("root") && m_location.query.isEmpty() && !m_root.isEmpty()) {
         const QVariantList items = withoutSide(m_root,
