@@ -81,8 +81,7 @@ private:
     void clearRequest();
     void receiveState();
     void present(const QVariantMap &page, const QVariantList &items, const QVariantMap &presentation);
-    bool enterTabs(const QVariantMap &page, const QVariantList &items, const QVariantMap &presentation,
-                   const QString &preferred = QString());
+    bool enterTabs(const QVariantMap &page, const QVariantList &items, const QVariantMap &presentation);
     QVariantList withoutSide(const QVariantMap &page, const QVariantList &items) const;
     void chooseMaster();
     void pump();
